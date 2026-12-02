@@ -12,9 +12,14 @@
 </p>
 
 <br>
+<br>
 
 > [!IMPORTANT]
-> **BioReason-Pro 2 is out.** New models, code and a hypothesis atlas are at **[NVIDIA-BioNeMo/BioReason-Pro-2](https://github.com/NVIDIA-BioNeMo/BioReason-Pro-2)**. Read about it in the [blog post](https://www.goodfire.com/research/building-stronger-biological-reasoning-models/).
+> **BioReason-Pro 2 is out.**
+> 
+> New SOTA models, code and a hypothesis atlas are at **[NVIDIA-BioNeMo/BioReason-Pro-2](https://github.com/NVIDIA-BioNeMo/BioReason-Pro-2)**.
+>
+> Read about it in the [blog post](https://www.goodfire.com/research/building-stronger-biological-reasoning-models/).
 
 <br>
 
