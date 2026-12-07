@@ -448,52 +448,6 @@ If you find this work useful, please cite our papers:
 
 <br>
 
-## Authors
-
-- **Adibvafa Fallahpour**¹²³⁴⁵ * (adibvafa.fallahpour@mail.utoronto.ca)
-- **Arman Seyed-Ahmadi**²⁵ *
-- **Parsa Idehpour**¹⁵⁹ *
-- **Omar Ibrahim**²⁵ *
-- **Purav Gupta**³⁴⁵ *
-- **Jack Naimer**⁵ ¹⁰
-- **Kevin Zhu**⁵⁸
-- **Arnav Shah**³⁴⁵
-- **Shihao Ma**²³⁴⁵
-- **Abhinav Adduri**¹⁵
-- **Talu Güloglu**⁴⁵ ¹¹
-- **Nuo Liu**¹
-- **Haotian Cui**¹³
-- **Arihant Jain**¹⁹
-- **Max de Castro**⁹
-- **Amirfaham Fallahpour**⁴
-- **Antonio Cembellin-Prieto**¹
-- **John S. Stiles**¹
-- **Filip Nemčko**¹
-- **Alexander A. Nevue**¹
-- **Hyungseok C. Moon**¹
-- **Lucas Sosnick**¹⁶
-- **Olivia Markham**¹²
-- **Haonan Duan**³⁴
-- **Michelle Y. Y. Lee**¹⁶
-- **Andrea F. M. Salvador**¹⁶
-- **Chris J. Maddison**³⁴
-- **Christoph A. Thaiss**¹⁶
-- **Chiara Ricci-Tam**¹
-- **Brian S. Plosky**¹
-- **Dave P. Burke**¹
-- **Patrick D. Hsu**¹⁸
-- **Hani Goodarzi**†‡¹⁷ (hani@arcinstitute.org)
-- **Bo Wang**†‡²³⁴ ¹³ (bo.wang@uhn.ca)
-
-¹ Arc Institute ² University Health Network ³ Vector Institute ⁴ University of Toronto ⁵ Core Contributor <br>
-⁶ Stanford University ⁷ University of California, San Francisco ⁸ University of California, Berkeley <br>
-⁹ University of Pennsylvania ¹⁰ EPFL ¹¹ ETH Zürich ¹² Cohere ¹³ Xaira Therapeutics
-
-<br>
-* Equal contribution. The order of authors is not a reflection of their relative contributions. <br>
-† These authors, listed alphabetically, jointly supervised this work. <br>
-‡ Corresponding authors
-
 ---
 
 <p align="center">
