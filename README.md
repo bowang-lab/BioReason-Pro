@@ -427,6 +427,14 @@ If you find this work useful, please cite our papers:
 	journal = {bioRxiv}
 }
 
+@article{nainani2026biologicalreasoning,
+  author = {Nainani, Jatin and Fallahpour, Adibvafa and Srinivasan, Savitha and Choi, Benedict and Seyed-Ahmadi, Arman and Pearce, Michael and Bigelow, Eric and Idehpour, Parsa and Wilber, Jared and St. John, Peter and St. John, John and Wang, Bo and Jain, Archa and Rvachov, Timur and Goodarzi, Hani and Wang, Nicholas},
+  title = {Building stronger biological reasoning models},
+  journal = {Goodfire Research},
+  year = {2026},
+  url = {https://www.goodfire.com/research/building-stronger-biological-reasoning-models}
+}
+
 @misc{fallahpour2025bioreasonincentivizingmultimodalbiological,
       title={BioReason: Incentivizing Multimodal Biological Reasoning within a DNA-LLM Model}, 
       author={Adibvafa Fallahpour and Andrew Magnuson and Purav Gupta and Shihao Ma and Jack Naimer and Arnav Shah and Haonan Duan and Omar Ibrahim and Hani Goodarzi and Chris J. Maddison and Bo Wang},
