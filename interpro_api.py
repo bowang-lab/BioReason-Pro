@@ -23,6 +23,7 @@ Example:
 """
 
 import argparse
+import hashlib
 import json
 import subprocess
 import tempfile
@@ -40,6 +41,7 @@ TSV_COLS = [
 ]
 
 IPRSCAN_API_URL = "https://www.ebi.ac.uk/Tools/services/rest/iprscan5"
+MATCHES_API_URL = "https://www.ebi.ac.uk/interpro/matches/api/matches"
 
 # Network defaults. requests has NO timeout by default, so a hung connection blocks
 # forever; and the EBI queue can leave a job pending indefinitely.
@@ -83,18 +85,66 @@ def load_interpro_metadata(metadata_path: str) -> dict[str, str]:
     return _IPR_TYPE_CACHE
 
 
+def lookup_precomputed(
+    sequence: str,
+    request_timeout: int = REQUEST_TIMEOUT,
+) -> Optional[pd.DataFrame]:
+    """
+    Look up InterPro's precomputed InterProScan matches by sequence MD5.
+
+    Args:
+        sequence: Protein sequence string.
+        request_timeout: HTTP request timeout in seconds.
+
+    Returns:
+        DataFrame with domain annotations (as parse_and_collapse, plus "type"),
+        or None if InterPro has not scanned this sequence.
+    """
+    md5 = hashlib.md5(sequence.upper().encode()).hexdigest().upper()
+    resp = requests.get(f"{MATCHES_API_URL}/{md5}", timeout=request_timeout)
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+
+    entries: dict[str, dict] = {}
+    for match in resp.json().get("matches") or []:
+        entry = (match.get("signature") or {}).get("entry")
+        # InterPro-N matches are deep-learning predictions, not InterProScan results.
+        if not entry or match.get("source") == "InterPro-N":
+            continue
+        for loc in match.get("locations") or []:
+            row = entries.setdefault(entry["accession"], {
+                "accession": md5,
+                "interpro_id": entry["accession"],
+                "entry_name": entry.get("description") or entry.get("name"),
+                "start": loc["start"],
+                "end": loc["end"],
+                "n_fragments": 0,
+                "type": (entry.get("type") or "unknown").lower(),
+            })
+            row["start"] = min(row["start"], loc["start"])
+            row["end"] = max(row["end"], loc["end"])
+            row["n_fragments"] += 1
+
+    return pd.DataFrame(
+        sorted(entries.values(), key=lambda r: r["interpro_id"]),
+        columns=["accession", "interpro_id", "entry_name", "start", "end", "n_fragments", "type"],
+    )
+
+
 def run_interproscan_online(
     sequence: str,
-    email: str = "anonymous@example.com",
+    email: Optional[str] = None,
     request_timeout: int = REQUEST_TIMEOUT,
     poll_timeout: int = POLL_TIMEOUT,
 ) -> pd.DataFrame:
     """
-    Run InterProScan via the EBI REST API.
+    Get InterPro annotations online: precomputed matches if available, else an EBI job.
 
     Args:
         sequence: Protein sequence string.
-        email: Email for job submission (required by EBI).
+        email: Your email. Required by EBI only for sequences without precomputed
+            matches; EBI blocks placeholder addresses.
         request_timeout: Per-HTTP-request timeout in seconds.
         poll_timeout: Give up waiting for the EBI job after this many seconds.
 
@@ -102,8 +152,17 @@ def run_interproscan_online(
         DataFrame with domain annotations.
 
     Raises:
+        RuntimeError: if an EBI job is needed but no email was given, or EBI refuses it.
         TimeoutError: if the EBI job does not finish within poll_timeout.
     """
+    precomputed = lookup_precomputed(sequence, request_timeout)
+    if precomputed is not None:
+        return precomputed
+    if not email:
+        raise RuntimeError(
+            "sequence has no precomputed InterPro matches; pass --email to run InterProScan at EBI"
+        )
+
     # Submit job
     submit_url = f"{IPRSCAN_API_URL}/run"
     data = {
@@ -113,7 +172,8 @@ def run_interproscan_online(
     }
     
     resp = requests.post(submit_url, data=data, timeout=request_timeout)
-    resp.raise_for_status()
+    if not resp.ok:
+        raise RuntimeError(f"EBI refused the job ({resp.status_code}): {resp.text.strip()[:300]}")
     job_id = resp.text.strip()
     
     # Poll for completion.
@@ -295,7 +355,7 @@ def analyze_sequence(
     interproscan_dir: Optional[str] = None,
     cpu: int = 8,
     appl: Optional[str] = None,
-    email: str = "anonymous@example.com"
+    email: Optional[str] = None
 ) -> pd.DataFrame:
     """
     Analyze a protein sequence using InterProScan.
@@ -379,7 +439,7 @@ def format_interpro_output(df: pd.DataFrame, type_cache: dict[str, str]) -> str:
     parts = []
     for _, row in df.iterrows():
         ipr_id = row["interpro_id"]
-        ipr_type = type_cache.get(ipr_id, "unknown")
+        ipr_type = type_cache.get(ipr_id) or row.get("type", "unknown")
         loc_str = f" [{int(row['start'])}-{int(row['end'])}]"
         parts.append(f"- {ipr_id}: {row['entry_name']} ({ipr_type}){loc_str}")
     
@@ -409,8 +469,8 @@ def main():
     )
     parser.add_argument(
         "--email",
-        default="anonymous@example.com",
-        help="Email for API submission (online mode)"
+        default=None,
+        help="Your email, for EBI jobs on sequences without precomputed matches (online mode)"
     )
     parser.add_argument(
         "--interproscan-dir",

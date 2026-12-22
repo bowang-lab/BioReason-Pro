@@ -25,7 +25,6 @@ import json
 import os
 import re
 import sys
-import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -164,8 +163,10 @@ def load_checkpoint(path: str) -> Dict[str, str]:
 
 def save_checkpoint(data: Dict[str, str], path: str):
     """Save a stage checkpoint JSON."""
-    with open(path, "w") as f:
+    tmp_path = f"{path}.tmp"
+    with open(tmp_path, "w") as f:
         json.dump(data, f, indent=2)
+    os.replace(tmp_path, path)
 
 
 def append_results_tsv(output_path: str, results: List[Dict[str, str]]):
@@ -183,23 +184,24 @@ def append_results_tsv(output_path: str, results: List[Dict[str, str]]):
 # Stage 1: InterPro (online API, multi-threaded)
 # ===================================================================
 
-def _interpro_single(protein_id: str, sequence: str) -> Tuple[str, str]:
-    """Run InterPro online for a single protein. Returns (protein_id, formatted_str)."""
+def _interpro_single(protein_id: str, sequence: str, email: Optional[str] = None) -> Tuple[str, Optional[str]]:
+    """Run InterPro online for a single protein. Returns (protein_id, formatted_str), or None on failure."""
     try:
-        result_df = run_interproscan_online(sequence)
+        result_df = run_interproscan_online(sequence, email=email)
         if result_df.empty:
             return protein_id, ""
         formatted = format_interpro_output(result_df, {})
         return protein_id, formatted
     except Exception as e:
         print(f"  InterPro failed for {protein_id}: {e}")
-        return protein_id, ""
+        return protein_id, None
 
 
 def run_interpro_stage(
     proteins: List[Dict[str, str]],
     checkpoint_path: str,
     resume: bool,
+    email: Optional[str] = None,
 ) -> Dict[str, str]:
     """Run InterPro on all proteins using online API with thread parallelism."""
     print(f"\n[1/3] Running InterPro annotations (online API)...")
@@ -211,21 +213,22 @@ def run_interpro_stage(
         print(f"  All {len(proteins)} proteins already have InterPro results.")
         return results
 
-    workers = min(os.cpu_count() or 4, len(todo))
+    workers = min(os.cpu_count() or 4, 25, len(todo))  # EBI allows 30 concurrent jobs per user
     print(f"  {len(todo)} proteins to process, {workers} threads")
 
     with ThreadPoolExecutor(max_workers=workers) as executor:
         futures = {
-            executor.submit(_interpro_single, p["protein_id"], p["sequence"]): p["protein_id"]
+            executor.submit(_interpro_single, p["protein_id"], p["sequence"], email): p["protein_id"]
             for p in todo
         }
         for future in tqdm(as_completed(futures), total=len(futures), desc="  InterPro"):
             pid, formatted = future.result()
-            results[pid] = formatted
+            if formatted is not None:  # failures are not saved, so --resume retries them
+                results[pid] = formatted
 
     save_checkpoint(results, checkpoint_path)
     with_hits = sum(1 for v in results.values() if v)
-    print(f"  Done. {with_hits}/{len(results)} proteins have InterPro annotations.")
+    print(f"  Done. {with_hits}/{len(proteins)} proteins have InterPro annotations.")
     return results
 
 
@@ -257,9 +260,9 @@ def run_gogpt_stage(
         try:
             predictions = predict_go_terms(predictor, p["sequence"], p["organism"])
             results[pid] = format_go_output(predictions)
+            save_checkpoint(results, checkpoint_path)
         except Exception as e:
             print(f"  GO-GPT failed for {pid}: {e}")
-            results[pid] = ""
 
     # Free GPU memory
     del predictor
@@ -267,7 +270,6 @@ def run_gogpt_stage(
     gc.collect()
     print(f"  Done. GPU memory released.")
 
-    save_checkpoint(results, checkpoint_path)
     return results
 
 
@@ -480,15 +482,14 @@ def run_pipeline(args):
 
     print(f"  Validation complete.")
 
-    # Checkpoint paths (timestamped to avoid collisions across runs)
+    # Checkpoint paths (fixed names next to the output, so --resume finds them)
     stem = Path(args.output).stem
     out_dir = str(Path(args.output).parent) or "."
-    timestamp = time.strftime("%Y%m%d_%H%M%S")
-    interpro_ckpt = os.path.join(out_dir, f"{stem}_interpro_{timestamp}.json")
-    gogpt_ckpt = os.path.join(out_dir, f"{stem}_gogpt_{timestamp}.json")
+    interpro_ckpt = os.path.join(out_dir, f"{stem}_interpro.json")
+    gogpt_ckpt = os.path.join(out_dir, f"{stem}_gogpt.json")
 
     # Stage 1: InterPro
-    interpro_results = run_interpro_stage(proteins, interpro_ckpt, args.resume)
+    interpro_results = run_interpro_stage(proteins, interpro_ckpt, args.resume, args.email)
 
     # Stage 2: GO-GPT
     gogpt_results = run_gogpt_stage(proteins, gogpt_ckpt, args.resume)
@@ -513,6 +514,8 @@ def parse_args():
     parser.add_argument("--output", required=True, help="Output TSV file")
     parser.add_argument("--model_type", choices=["sft", "rl"], default="rl", help="Model type (default: rl)")
     parser.add_argument("--resume", action="store_true", help="Resume from checkpoints / skip completed proteins")
+    parser.add_argument("--email", default=None,
+                        help="Your email, for EBI InterProScan jobs (only sequences without precomputed InterPro matches)")
     parser.add_argument("--batch_size", type=int, default=GEN_DEFAULTS["batch_size"])
     parser.add_argument("--max_new_tokens", type=int, default=GEN_DEFAULTS["max_new_tokens"])
     parser.add_argument("--temperature", type=float, default=GEN_DEFAULTS["temperature"])

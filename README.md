@@ -84,14 +84,15 @@ Model weights are available on our [HuggingFace collection](https://huggingface.
 
 | | |
 |---|---|
-| Python | 3.11+ |
+| OS | Linux x86_64. Installation tested on Ubuntu 24.04 (WSL2) |
+| Python | 3.11+ (tested on 3.11) |
 | GPU | Required. Inference needs ~1x A100 80GB; training was done on 2 nodes x 4 GPUs. |
-| CUDA | 12.x (torch is pinned to `>=2.6,<2.8`) |
-| Disk | ~10 GB for models, plus ~150 GB if you download structures for training |
+| CUDA | 12.x (torch is pinned to `>=2.6,<2.8`), including the CUDA toolkit (`nvcc`) with `CUDA_HOME` set, which `flash-attn` needs to install |
+| Disk | ~35 GB for models and ~10 GB for the Python environment, plus ~150 GB if you download structures for training |
+| Tested versions | torch 2.7.1, vllm 0.10.1.1, transformers 4.57.2, esm 3.2.1.post1, unsloth 2025.11.1, torchao 0.17.0, flash-attn 2.8.3.post2. All dependencies are listed in [`pyproject.toml`](pyproject.toml) |
 
-Training additionally requires a **CUDA GPU at import time** — `train_protein_llm.py` imports
-Unsloth unconditionally, which raises on a CPU-only machine. Inference (`predict.py`, `eval.py`)
-does not import Unsloth.
+Training and inference both require a **CUDA GPU at import time** — `train_protein_llm.py`,
+`predict.py` and `eval.py` all import Unsloth, which raises on a CPU-only machine.
 
 ### 1. Install
 
@@ -103,7 +104,8 @@ cd BioReason-Pro
 pip install esm --no-deps
 
 # Everything else (torch, vllm, transformers, unsloth, lightning, ...)
-pip install -e .
+# torchao 0.18+ does not work with the pinned torch
+pip install -e . "torchao<0.18"
 
 # flash-attn last: it builds against the already-installed torch
 pip install flash-attn --no-build-isolation --no-cache-dir
@@ -111,18 +113,18 @@ pip install flash-attn --no-build-isolation --no-cache-dir
 
 Order matters. Installing `esm` without `--no-deps`, or `flash-attn` before torch, will fail.
 
-### 2. Authenticate with HuggingFace
+**Typical install time:** about 3 minutes on a desktop computer with a fast internet connection
+(measured: 175 s, including creating the environment and the CUDA toolkit). Most of this is downloads.
 
-The protein encoder `esm3_sm_open_v1` is a **gated** model. You must accept its licence once
-at [EvolutionaryScale/esm3-sm-open-v1](https://huggingface.co/EvolutionaryScale/esm3-sm-open-v1),
-then log in — otherwise model loading fails with a 401 and no other explanation:
+### 2. Authenticate with HuggingFace (optional)
+
+The datasets, checkpoints, structures, GO embeddings and the protein encoder
+[`esm3_sm_open_v1`](https://huggingface.co/EvolutionaryScale/esm3-sm-open-v1) are all public and
+download without an account. If you hit rate limits or a 401, log in:
 
 ```bash
 hf auth login          # or: export HF_TOKEN=hf_...
 ```
-
-The datasets, checkpoints, structures, and GO embeddings are all public and need no
-special access.
 
 ### 3. Check it worked
 
@@ -137,11 +139,21 @@ python -c "import torch, unsloth, esm, vllm; print('ok', torch.cuda.is_available
 `predict.py` is a single-file pipeline that runs InterPro, GO-GPT, and BioReason-Pro to predict protein function from sequence. It requires a single GPU (A100 80GB recommended).
 You can use both the SFT model (more hypothesis, more hallucinations) or the RL model (more accurate, less mechnistically deep).
 
-### Quick Start
+### Demo
+
+[`examples/test_proteins.tsv`](examples/test_proteins.tsv) contains 10 proteins from 5 organisms:
 
 ```bash
 python predict.py --input examples/test_proteins.tsv --output results.tsv --model_type rl
 ```
+
+**Expected output:** `results.tsv` with one row per protein and the columns listed under
+[Output Format](#output-format): InterPro domains (7 entries for `P63089`, including `IPR000762: Midkine
+heparin-binding growth factor`), GO-GPT terms for each GO aspect, and the model's reasoning followed by its
+functional annotation.
+
+**Expected run time:** approximately a couple of seconds per protein on one H100 (faster with batching), plus a few minutes on the
+first run to download (~35 GB) and load the models. A typical desktop GPU (16 GB) does not have enough memory.
 
 ### Input Format
 
@@ -178,16 +190,17 @@ A tab-separated file with the same columns as the input plus additional results:
 
 The pipeline runs three sequential stages on a single GPU:
 
-1. **InterPro** (CPU/network) — Queries the EBI InterProScan online API to annotate protein domains. Runs in parallel using all available CPU threads.
-   **This stage dominates wall-clock time and is highly variable**: measured 94 s and 633 s for
-   two proteins submitted together, depending on EBI queue load. A run that appears stuck here
-   is usually just waiting. Each job gives up after 30 minutes rather than hanging forever.
+1. **InterPro** (CPU/network) — Looks up InterPro's precomputed domain annotations for each sequence, which takes about a second.
+   A sequence that is not there is submitted to EBI's InterProScan service, which requires your `--email`.
+   **These jobs are slow and highly variable**: measured 94 s and 633 s for two proteins submitted
+   together, depending on EBI queue load. Each job gives up after 30 minutes rather than hanging forever.
+   If a protein cannot be annotated, `InterPro failed` is printed and it continues without domain annotations.
 2. **GO-GPT** (GPU) — Loads the GO-GPT model to predict Gene Ontology terms. One protein at a time. Unloads from GPU after completion.
 3. **BioReason-Pro** (GPU) — Downloads the selected model checkpoint from HuggingFace, loads it, and generates functional annotations in batches of `--batch_size`.
 
 Only stage 3 is batched. Stages 1 and 2 are per-protein, so raising `--batch_size` speeds up
-the last stage but not the run as a whole. All three stages checkpoint to disk, so `--resume`
-picks up where a previous run stopped.
+the last stage but not the run as a whole. All three stages save their results next to
+the output file, so `--resume` picks up where a previous run stopped.
 
 Model checkpoints and GO embeddings are automatically downloaded from HuggingFace — no manual setup required.
 
@@ -195,9 +208,10 @@ Model checkpoints and GO embeddings are automatically downloaded from HuggingFac
 
 ```
 --model_type {sft,rl}   Model checkpoint to use (default: rl)
---resume                Resume from checkpoints / skip completed proteins
+--resume                Reuse saved InterPro and GO-GPT results and skip completed proteins
+--email ADDRESS         Your email, required by EBI for sequences without precomputed InterPro annotations
 --batch_size N          Batch size for BioReason-Pro inference (default: 16)
---max_new_tokens N      Maximum tokens to generate (default: 5000)
+--max_new_tokens N      Maximum tokens to generate (default: 3000)
 --temperature F         Sampling temperature (default: 0.0)
 --top_p F               Top-p sampling (default: 0.95)
 ```
@@ -352,7 +366,7 @@ Two ways to run the model, depending on whether its inputs already exist:
 |---|---|---|
 | Input | A released dataset, with InterPro and GO-GPT already in the columns | Raw sequences in a TSV |
 | Work per protein | None — straight to batched generation | InterProScan (network) then GO-GPT, one protein at a time |
-| Speed | Bounded by generation; scales with `--batch_size` and across GPUs | Bounded by InterProScan, which can take minutes per protein |
+| Speed | Bounded by generation; scales with `--batch_size` and across GPUs | One protein at a time; sequences without precomputed InterPro annotations can add minutes each |
 
 Use `eval.py` to reproduce benchmark numbers, `predict.py` for proteins of your own. The rest
 of this section is `eval.py`: convert (above), generate predictions, then score them.
@@ -365,6 +379,9 @@ re-running skips proteins that already have a result.
 ```bash
 bash scripts/sh_eval.sh
 ```
+
+To reproduce the published benchmark numbers, first set `ASK_ALL_GO_ASPECTS=False` and
+`FORCE_UNIPROT_SUMMARY=False` in that script.
 
 **2. Score.** CAFA Fmax and IA-weighted Fmax over that directory:
 
